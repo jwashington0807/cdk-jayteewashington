@@ -1,5 +1,6 @@
 {
   "dependencies": {
-    "@aws-sdk/client-sesv2": "^3.772.0"
+    "@aws-sdk/client-sesv2": "^3.772.0",
+    "@aws-sdk/client-ssm": "^3.1193.0"
   }
 }
