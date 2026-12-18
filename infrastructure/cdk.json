@@ -97,14 +97,14 @@
       "origin": "https://dev.jayteewashington.com",
       "api": "devapi.jayteewashington.com",
       "email": "jaytee.washington@gmail.com",
-      "sslcertarn": "arn:aws:acm:us-east-1:700081520826:certificate/695d63f7-463a-4617-8921-2da6d63172ec"
+      "sslcertarn": "arn:aws:acm:us-east-1:700081520826:certificate/c28f0e2c-5562-4445-b8b4-d334bdf44f3a"
     },
     "prod": {
       "env": "prod",
       "origin": "https://www.jayteewashington.com",
       "api": "api.jayteewashington.com",
       "email": "jaytee.washington@gmail.com",
-      "sslcertarn": "arn:aws:acm:us-east-1:700081520826:certificate/73fc9617-756c-4d21-ae90-96fb7453ec57"
+      "sslcertarn": "arn:aws:acm:us-east-1:700081520826:certificate/8ac7886c-8a26-4dac-ad9e-dde397bff353"
     }
   }
 }

@@ -1,5 +1,14 @@
 import { UserEmail } from "../../models/ses";
 
+// Escape user input so submitted HTML/scripts render as plain text in the email
+const escapeHtml = (value: string): string =>
+    value
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+
 export const EmailTemplate = (email: UserEmail) => {
     return `
     <!DOCTYPE html>
@@ -13,9 +22,9 @@ export const EmailTemplate = (email: UserEmail) => {
         </head>
         <body>
         Hello Test <br>
-        Name: ${email.name} <br>
-        Email: ${email.email} <br>
-        Comments: ${email.comments} <br>
+        Name: ${escapeHtml(email.name)} <br>
+        Email: ${escapeHtml(email.email)} <br>
+        Comments: ${escapeHtml(email.comments).replace(/\n/g, '<br>')} <br>
         </body>
     </html>`;
 }

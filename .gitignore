@@ -1,0 +1,13 @@
+# Dependencies
+node_modules/
+
+# CDK output
+cdk.out/
+.cdk.staging/
+
+# OS / editor files
+.DS_Store
+
+# Local environment files
+.env
+.env.*

@@ -5,7 +5,7 @@ import { Bucket } from 'aws-cdk-lib/aws-s3';
 import { RemovalPolicy } from 'aws-cdk-lib';
 import { ApiKey, BasePathMapping, Cors, DomainName, EndpointType, LambdaIntegration, LambdaRestApi, RestApi, Stage, UsagePlan } from 'aws-cdk-lib/aws-apigateway';
 import { BaseLambda } from '../src/lambda/lambda-config-base-class';
-import { ServicePrincipal } from 'aws-cdk-lib/aws-iam';
+import { PolicyStatement, ServicePrincipal } from 'aws-cdk-lib/aws-iam';
 import { BaseIam } from '../src/iam/iam-base-class';
 import { Certificate, CertificateValidation } from 'aws-cdk-lib/aws-certificatemanager';
 import { ARecord, HostedZone, RecordTarget } from 'aws-cdk-lib/aws-route53';
@@ -64,6 +64,14 @@ export class InfrastructureStack extends cdk.Stack {
     
     //#region Lambdas
 
+    // reCAPTCHA secret key lives in SSM Parameter Store (SecureString), created outside CDK
+    // so the secret never appears in code or CloudFormation templates
+    const recaptchaSecretParam = `/jayteewashington/${DEPLOY_ENVIRONMENT}/recaptcha-secret`;
+    emailLambdaRole.addToPrincipalPolicy(new PolicyStatement({
+      actions: ['ssm:GetParameter'],
+      resources: [`arn:aws:ssm:${this.region}:${this.account}:parameter${recaptchaSecretParam}`]
+    }));
+
     // Define Lambda Functions
     const lambdafunction = new BaseLambda(this, `jayteewashington-email-lambda`, {
       entry: 'src/lambda/emailnotification.ts',
@@ -71,7 +79,9 @@ export class InfrastructureStack extends cdk.Stack {
       roles: emailLambdaRole,
       environment: {
         URLTO: env.email,
-        ORIGIN: env.origin
+        ORIGIN: env.origin,
+        RECAPTCHA_SECRET_PARAM: recaptchaSecretParam,
+        RECAPTCHA_MIN_SCORE: '0.5'
       }
     });
 
@@ -90,7 +100,10 @@ export class InfrastructureStack extends cdk.Stack {
       description: `This service is used with an Angular Front-End to process data for the ${DEPLOY_ENVIRONMENT} environment`,
       endpointConfiguration: { types: [ EndpointType.REGIONAL ] },
       deployOptions: {
-        stageName: DEPLOY_ENVIRONMENT
+        stageName: DEPLOY_ENVIRONMENT,
+        // A contact form needs very little capacity; cap it so bots can't flood the API
+        throttlingRateLimit: 1,   // steady-state requests per second
+        throttlingBurstLimit: 5   // max concurrent burst
       },
       /*defaultCorsPreflightOptions: {
         allowOrigins: [ env.origin ],
