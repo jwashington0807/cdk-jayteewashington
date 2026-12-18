@@ -1,13 +1,13 @@
 import { Construct } from 'constructs';
 import { PipelineStackProps } from '../models/pipeline';
-import { CfnOutput, RemovalPolicy, Stack } from 'aws-cdk-lib';
+import { CfnOutput, Duration, RemovalPolicy, Stack } from 'aws-cdk-lib';
 import { CompositePrincipal, PolicyDocument, PolicyStatement, Role, ServicePrincipal } from 'aws-cdk-lib/aws-iam';
 import { Bucket } from 'aws-cdk-lib/aws-s3';
 import { Artifact, Pipeline } from 'aws-cdk-lib/aws-codepipeline';
 import { BuildSpec, LinuxBuildImage, PipelineProject, Cache, LocalCacheMode } from 'aws-cdk-lib/aws-codebuild';
 import { CodeBuildAction, GitHubSourceAction, S3DeployAction } from 'aws-cdk-lib/aws-codepipeline-actions';
-import { ARecord, CnameRecord, HostedZone, RecordTarget } from 'aws-cdk-lib/aws-route53';
-import { Certificate, CertificateValidation } from 'aws-cdk-lib/aws-certificatemanager';
+import { ARecord, HostedZone, RecordTarget } from 'aws-cdk-lib/aws-route53';
+import { Certificate, CertificateValidation, ICertificate } from 'aws-cdk-lib/aws-certificatemanager';
 import { Distribution, Function as CloudFrontFunction, FunctionCode, FunctionEventType, FunctionRuntime, KeyValueStore, OriginAccessIdentity, ResponseHeadersPolicy, ViewerProtocolPolicy } from 'aws-cdk-lib/aws-cloudfront';
 import { S3BucketOrigin} from 'aws-cdk-lib/aws-cloudfront-origins';
 import { CloudFrontTarget } from 'aws-cdk-lib/aws-route53-targets';
@@ -29,7 +29,9 @@ export class PipelineStack extends Stack {
       angularAppRepoName,
       angularBranchName,
       description,
-      build
+      build,
+      cloudfrontCertificateArn,
+      wwwRedirectFunctionArn
     } = props;
 
     //#endregion
@@ -122,14 +124,17 @@ export class PipelineStack extends Stack {
         }
       )
 
-    // Create CNAME for www
-    if(wwwDomain == 'www.') {
-      new CnameRecord(this, `CnameWWWRecord`, {
-        recordName: 'www',
-        zone: hostedZone,
-        domainName: domainName,
-      });
+    // Prod serves CloudFront with an existing certificate (apex, www and wildcard) created outside
+    // this stack. The stack's own SSLCert above was deleted in ACM; it is retained so CloudFormation
+    // never tries to delete it (or its DNS validation record, which the live certificate shares).
+    let viewerCertificate: ICertificate = certificate;
+    if (cloudfrontCertificateArn) {
+      certificate.applyRemovalPolicy(RemovalPolicy.RETAIN);
+      viewerCertificate = Certificate.fromCertificateArn(this, 'CloudFrontCertificate', cloudfrontCertificateArn);
     }
+
+    // Note: in prod, the www A/AAAA alias records and the apex AAAA record point at CloudFront and
+    // are managed outside this stack (the www CNAME this stack used to create was replaced by hand).
 
     // Only access into the App should be through CloudFront. Granting only READ to S3 bucket
     const originAccessIdentity = new OriginAccessIdentity(
@@ -145,6 +150,7 @@ export class PipelineStack extends Stack {
 
     // DEV is private: password-protected (HTTP Basic Auth) and hidden from search engines
     const isPrivate = envName === 'dev';
+    const isProd = envName === 'prod';
     let privateBehavior = {};
 
     if (isPrivate) {
@@ -208,6 +214,18 @@ async function handler(event) {
       new CfnOutput(this, 'DevBasicAuthStoreArn', { value: authStore.keyValueStoreArn });
     }
 
+    // Prod: existing CloudFront Function (managed outside this stack) that 301-redirects the apex to www
+    const wwwRedirectBehavior = wwwRedirectFunctionArn ? {
+      functionAssociations: [{
+        function: CloudFrontFunction.fromFunctionAttributes(this, 'WwwRedirectFunction', {
+          functionArn: wwwRedirectFunctionArn,
+          functionName: wwwRedirectFunctionArn.split('/').pop() as string,
+          functionRuntime: FunctionRuntime.JS_2_0.value
+        }),
+        eventType: FunctionEventType.VIEWER_REQUEST
+      }]
+    } : {};
+
     const distribution = new Distribution(
       this,
       `JTCloudFrontApplication`,
@@ -216,10 +234,19 @@ async function handler(event) {
         defaultBehavior: {
           origin: S3BucketOrigin.withOriginAccessControl(angularBucket),
           viewerProtocolPolicy: ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
-          ...privateBehavior
+          ...privateBehavior,
+          ...wwwRedirectBehavior
         },
-        domainNames: [ certName == domainName ? domainName : certName],
-        certificate
+        // Prod serves both www and the apex (the apex is redirected to www by the function above)
+        domainNames: certName == domainName ? [ domainName ] : [ certName, domainName ],
+        certificate: viewerCertificate,
+        // Prod: serve index.html for unknown paths so Angular routes (and its 404 page) work on refresh
+        errorResponses: isProd ? [403, 404].map(httpStatus => ({
+          httpStatus,
+          responseHttpStatus: 200,
+          responsePagePath: '/index.html',
+          ttl: Duration.seconds(10)
+        })) : undefined
       }
     );
 
