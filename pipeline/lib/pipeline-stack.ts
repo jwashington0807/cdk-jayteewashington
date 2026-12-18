@@ -258,7 +258,7 @@ async function handler(event) {
           phases: {
             install: {
               'runtime-versions': {
-                nodejs: '20.x'
+                nodejs: '22.x'
               },
               commands: [
                 'npm install',
@@ -312,7 +312,7 @@ async function handler(event) {
           phases: {
             install: {
               'runtime-versions': {
-                nodejs: '20.x'
+                nodejs: '22.x'
               },
               commands: [
                 'npm install -g aws-cdk',
