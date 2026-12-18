@@ -104,7 +104,7 @@
       "origin": "https://www.jayteewashington.com",
       "api": "api.jayteewashington.com",
       "email": "jaytee.washington@gmail.com",
-      "sslcertarn": "arn:aws:acm:us-east-1:700081520826:certificate/73fc9617-756c-4d21-ae90-96fb7453ec57"
+      "sslcertarn": "arn:aws:acm:us-east-1:700081520826:certificate/8ac7886c-8a26-4dac-ad9e-dde397bff353"
     }
   }
 }
