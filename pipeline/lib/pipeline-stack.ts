@@ -1,6 +1,6 @@
 import { Construct } from 'constructs';
 import { PipelineStackProps } from '../models/pipeline';
-import { RemovalPolicy, Stack } from 'aws-cdk-lib';
+import { CfnOutput, RemovalPolicy, Stack } from 'aws-cdk-lib';
 import { CompositePrincipal, PolicyDocument, PolicyStatement, Role, ServicePrincipal } from 'aws-cdk-lib/aws-iam';
 import { Bucket } from 'aws-cdk-lib/aws-s3';
 import { Artifact, Pipeline } from 'aws-cdk-lib/aws-codepipeline';
@@ -8,7 +8,7 @@ import { BuildSpec, LinuxBuildImage, PipelineProject, Cache, LocalCacheMode } fr
 import { CodeBuildAction, GitHubSourceAction, S3DeployAction } from 'aws-cdk-lib/aws-codepipeline-actions';
 import { ARecord, CnameRecord, HostedZone, RecordTarget } from 'aws-cdk-lib/aws-route53';
 import { Certificate, CertificateValidation } from 'aws-cdk-lib/aws-certificatemanager';
-import { Distribution, OriginAccessIdentity, ViewerProtocolPolicy } from 'aws-cdk-lib/aws-cloudfront';
+import { Distribution, Function as CloudFrontFunction, FunctionCode, FunctionEventType, FunctionRuntime, KeyValueStore, OriginAccessIdentity, ResponseHeadersPolicy, ViewerProtocolPolicy } from 'aws-cdk-lib/aws-cloudfront';
 import { S3BucketOrigin} from 'aws-cdk-lib/aws-cloudfront-origins';
 import { CloudFrontTarget } from 'aws-cdk-lib/aws-route53-targets';
 import { Secret } from 'aws-cdk-lib/aws-secretsmanager';
@@ -142,7 +142,72 @@ export class PipelineStack extends Stack {
     //#endregion
 
     //#region CloudFront
-  
+
+    // DEV is private: password-protected (HTTP Basic Auth) and hidden from search engines
+    const isPrivate = envName === 'dev';
+    let privateBehavior = {};
+
+    if (isPrivate) {
+      // Holds the expected Authorization header under the key 'basic-auth'.
+      // The value is set by hand after deploy so the password never lives in code or CloudFormation.
+      const authStore = new KeyValueStore(this, 'DevBasicAuthStore', {
+        keyValueStoreName: `${envName}-jayteewashington-basic-auth`,
+        comment: `Basic auth credentials for ${domainName}`
+      });
+
+      const authFunction = new CloudFrontFunction(this, 'DevBasicAuthFunction', {
+        functionName: `${envName}-jayteewashington-basic-auth`,
+        comment: `Requires a username and password for ${domainName}`,
+        runtime: FunctionRuntime.JS_2_0,
+        keyValueStore: authStore,
+        code: FunctionCode.fromInline(`
+import cf from 'cloudfront';
+const kvs = cf.kvs('${authStore.keyValueStoreId}');
+
+async function handler(event) {
+  const request = event.request;
+  const provided = request.headers.authorization && request.headers.authorization.value;
+  let expected = null;
+  try {
+    expected = await kvs.get('basic-auth');
+  } catch (e) {
+    // Key not set yet: fail closed
+  }
+  if (expected && provided === expected) {
+    return request;
+  }
+  return {
+    statusCode: 401,
+    statusDescription: 'Unauthorized',
+    headers: {
+      'www-authenticate': { value: 'Basic realm="${domainName}", charset="UTF-8"' },
+      'x-robots-tag': { value: 'noindex, nofollow' },
+      'cache-control': { value: 'no-store' }
+    }
+  };
+}`)
+      });
+
+      // Tell crawlers never to index anything served from this site
+      const noIndexPolicy = new ResponseHeadersPolicy(this, 'DevNoIndexHeaders', {
+        responseHeadersPolicyName: `${envName}-jayteewashington-noindex`,
+        customHeadersBehavior: {
+          customHeaders: [
+            { header: 'X-Robots-Tag', value: 'noindex, nofollow, noarchive', override: true }
+          ]
+        }
+      });
+
+      privateBehavior = {
+        functionAssociations: [
+          { function: authFunction, eventType: FunctionEventType.VIEWER_REQUEST }
+        ],
+        responseHeadersPolicy: noIndexPolicy
+      };
+
+      new CfnOutput(this, 'DevBasicAuthStoreArn', { value: authStore.keyValueStoreArn });
+    }
+
     const distribution = new Distribution(
       this,
       `JTCloudFrontApplication`,
@@ -150,7 +215,8 @@ export class PipelineStack extends Stack {
         defaultRootObject: 'index.html',
         defaultBehavior: {
           origin: S3BucketOrigin.withOriginAccessControl(angularBucket),
-          viewerProtocolPolicy: ViewerProtocolPolicy.REDIRECT_TO_HTTPS
+          viewerProtocolPolicy: ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
+          ...privateBehavior
         },
         domainNames: [ certName == domainName ? domainName : certName],
         certificate
