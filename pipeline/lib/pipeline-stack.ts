@@ -359,6 +359,46 @@ async function handler(event) {
 
     //#endregion
 
+    //#region Cache Invalidation Project
+
+    // After the new build is in S3, clear CloudFront's cache so visitors get the new index.html
+    // immediately instead of a cached copy (up to 24 hours) that points at the previous build.
+    const invalidateCacheProject = new PipelineProject(
+      this,
+      'InvalidateCacheProject',
+      {
+        environment: {
+          buildImage: LinuxBuildImage.AMAZON_LINUX_2_5
+        },
+        environmentVariables: {
+          DISTRIBUTION_ID: {
+            value: distribution.distributionId
+          }
+        },
+        buildSpec: BuildSpec.fromObject({
+          version: '0.2',
+          phases: {
+            build: {
+              commands: [
+                'INVALIDATION_ID=$(aws cloudfront create-invalidation --distribution-id "$DISTRIBUTION_ID" --paths "/*" --query Invalidation.Id --output text)',
+                'echo "Created invalidation $INVALIDATION_ID"',
+                'aws cloudfront wait invalidation-completed --distribution-id "$DISTRIBUTION_ID" --id "$INVALIDATION_ID"',
+                'echo "Invalidation $INVALIDATION_ID complete"'
+              ]
+            }
+          }
+        })
+      }
+    );
+
+    distribution.grantCreateInvalidation(invalidateCacheProject);
+    invalidateCacheProject.addToRolePolicy(new PolicyStatement({
+      actions: ['cloudfront:GetInvalidation'],
+      resources: [`arn:aws:cloudfront::${this.account}:distribution/${distribution.distributionId}`]
+    }));
+
+    //#endregion
+
     //#region Pipeline
 
     // Create new Pipeline that will exist in the Project
@@ -432,6 +472,12 @@ async function handler(event) {
           project: infrastructureBuildProject, 
           input: infrastructureSourceOutput,
           role: infrastructureDeployRole
+        }),
+        new CodeBuildAction({
+          actionName: 'InvalidateCloudFrontCache',
+          project: invalidateCacheProject,
+          input: angularBuildOutput,
+          runOrder: 2 // after DeployAngularApp has uploaded the new build to S3
         })
       ]
     });
