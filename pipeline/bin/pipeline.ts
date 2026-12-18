@@ -31,6 +31,8 @@ const subdomain = env.subdomain;
 const angularAppRepoName  = app.node.tryGetContext('angularRepoName');
 const angularBranchName  = env.angularBranchName;
 const build  = env.build;
+const cloudfrontCertificateArn = env.cloudfrontCertificateArn;
+const wwwRedirectFunctionArn = env.wwwRedirectFunctionArn;
 
 env = {
     envName,
@@ -42,7 +44,9 @@ env = {
     angularAppRepoName,
     angularBranchName,
     description: `Stack for the ${deployEnvironment} CI pipeline deployed using the CDK. If you need to delete this stack, delete the ${deployEnvironment} CDK infrastructure stack first.`,
-    build
+    build,
+    cloudfrontCertificateArn,
+    wwwRedirectFunctionArn
 }
 
 // Creation of Pipeline Stack
