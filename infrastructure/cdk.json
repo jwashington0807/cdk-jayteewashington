@@ -97,7 +97,7 @@
       "origin": "https://dev.jayteewashington.com",
       "api": "devapi.jayteewashington.com",
       "email": "jaytee.washington@gmail.com",
-      "sslcertarn": "arn:aws:acm:us-east-1:700081520826:certificate/695d63f7-463a-4617-8921-2da6d63172ec"
+      "sslcertarn": "arn:aws:acm:us-east-1:700081520826:certificate/c28f0e2c-5562-4445-b8b4-d334bdf44f3a"
     },
     "prod": {
       "env": "prod",
