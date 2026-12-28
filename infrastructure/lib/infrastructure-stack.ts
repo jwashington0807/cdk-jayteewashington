@@ -10,6 +10,14 @@ import { PolicyStatement, ServicePrincipal } from 'aws-cdk-lib/aws-iam';
 import { BaseIam } from '../src/iam/iam-base-class';
 import { Certificate, CertificateValidation } from 'aws-cdk-lib/aws-certificatemanager';
 import { ARecord, HostedZone, RecordTarget } from 'aws-cdk-lib/aws-route53';
+import { CloudFrontTarget } from 'aws-cdk-lib/aws-route53-targets';
+import { BlockPublicAccess, BucketEncryption, HttpMethods } from 'aws-cdk-lib/aws-s3';
+import { CachePolicy, Distribution, ResponseHeadersPolicy, ViewerProtocolPolicy } from 'aws-cdk-lib/aws-cloudfront';
+import { S3BucketOrigin } from 'aws-cdk-lib/aws-cloudfront-origins';
+import { Rule, RuleTargetInput, Schedule } from 'aws-cdk-lib/aws-events';
+import { LambdaFunction } from 'aws-cdk-lib/aws-events-targets';
+import { BaseDynamoDbTable } from '../src/dynamodb/dynamo-db-base-class';
+import { AttributeType } from 'aws-cdk-lib/aws-dynamodb';
 
 export class InfrastructureStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props: InfrastructureStackProps) {
@@ -224,6 +232,110 @@ export class InfrastructureStack extends cdk.Stack {
         }
       });
       adminResource.addResource('me').addMethod('GET', new LambdaIntegration(adminMeFunction));
+
+      //#region News admin and the content site
+
+      // Content for every app (News first), edited in the admin area and published as public files
+      // at https://<env.content>, e.g. content.jayteewashington.com/news/guessium.json
+      if (env.content) {
+        const contentUrl = `https://${env.content}`;
+        const newsApps = [ 'guessium' ];
+
+        // Posts for every app: the app ("guessium") is the partition key, the post id the sort key
+        const contentTable = new BaseDynamoDbTable(this, 'ContentTable', {
+          tableName: `${DEPLOY_ENVIRONMENT}-jayteewashington-content`,
+          partitionKey: { name: 'app', type: AttributeType.STRING },
+          sortKey: { name: 'id', type: AttributeType.STRING },
+          pointInTimeRecoverySpecification: { pointInTimeRecoveryEnabled: true },
+          removalPolicy: RemovalPolicy.RETAIN
+        });
+
+        // Published files (news/<app>.json) and post pictures (news/images/...). Private: only
+        // CloudFront can read it, and only the news Lambda (or a picture upload it allows) can write.
+        const contentBucket = new Bucket(this, 'ContentBucket', {
+          bucketName: `jayteewashington-${DEPLOY_ENVIRONMENT}-content`,
+          blockPublicAccess: BlockPublicAccess.BLOCK_ALL,
+          encryption: BucketEncryption.S3_MANAGED,
+          enforceSSL: true,
+          removalPolicy: RemovalPolicy.RETAIN,
+          // The admin pages upload pictures straight to the bucket from the browser
+          cors: [ {
+            allowedOrigins: adminOrigins,
+            allowedMethods: [ HttpMethods.POST ],
+            allowedHeaders: [ '*' ]
+          } ]
+        });
+
+        // HTTPS certificate for the content site, checked through the jayteewashington.com DNS zone
+        const hostedZone = HostedZone.fromHostedZoneAttributes(this, 'SiteHostedZone', {
+          hostedZoneId: HOSTED_ZONE_ID,
+          zoneName: 'jayteewashington.com'
+        });
+        const contentCertificate = new Certificate(this, 'ContentCertificate', {
+          domainName: env.content,
+          validation: CertificateValidation.fromDns(hostedZone)
+        });
+
+        // Serves the bucket, cached at the edge. Files say how long to keep them: the news file a
+        // minute, pictures a year (each has a unique name). Any site or app can read them (CORS *),
+        // since it's all public content anyway.
+        const contentDistribution = new Distribution(this, 'ContentDistribution', {
+          comment: `${DEPLOY_ENVIRONMENT} content for jayteewashington.com apps`,
+          defaultBehavior: {
+            origin: S3BucketOrigin.withOriginAccessControl(contentBucket),
+            viewerProtocolPolicy: ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
+            cachePolicy: CachePolicy.CACHING_OPTIMIZED,
+            responseHeadersPolicy: ResponseHeadersPolicy.CORS_ALLOW_ALL_ORIGINS
+          },
+          domainNames: [ env.content ],
+          certificate: contentCertificate
+        });
+
+        new ARecord(this, 'ContentARecord', {
+          zone: hostedZone,
+          recordName: env.content,
+          target: RecordTarget.fromAlias(new CloudFrontTarget(contentDistribution))
+        });
+
+        const adminNewsFunction = new BaseLambda(this, 'jayteewashington-admin-news-lambda', {
+          entry: 'src/lambda/adminnews.ts',
+          name: `${DEPLOY_ENVIRONMENT}-jayteewashington-admin-news`,
+          environment: {
+            ALLOWED_ORIGINS: adminOrigins.join(','),
+            ALLOWED_APPS: newsApps.join(','),
+            TABLE_NAME: contentTable.tableName,
+            BUCKET_NAME: contentBucket.bucketName,
+            CONTENT_URL: contentUrl
+          },
+          // Bundle the AWS SDK and the HTML cleaner into the function rather than relying on the
+          // copy in the Lambda runtime, which doesn't include the upload helper
+          bundling: { externalModules: [] }
+        });
+        contentTable.grantReadWriteData(adminNewsFunction);
+        contentBucket.grantPut(adminNewsFunction, 'news/*');
+
+        const newsIntegration = new LambdaIntegration(adminNewsFunction);
+        const newsResource = adminResource.addResource('news');
+        newsResource.addMethod('GET', newsIntegration);
+        newsResource.addMethod('POST', newsIntegration);
+        const postResource = newsResource.addResource('{id}');
+        postResource.addMethod('GET', newsIntegration);
+        postResource.addMethod('PUT', newsIntegration);
+        postResource.addMethod('DELETE', newsIntegration);
+        adminResource.addResource('uploads').addMethod('POST', newsIntegration);
+
+        // Every 15 minutes, republish each app's news so scheduled posts appear on time
+        new Rule(this, 'NewsScheduledPublish', {
+          ruleName: `${DEPLOY_ENVIRONMENT}-jayteewashington-news-publish`,
+          description: 'Republishes news files so scheduled posts appear',
+          schedule: Schedule.rate(Duration.minutes(15)),
+          targets: [ new LambdaFunction(adminNewsFunction, { event: RuleTargetInput.fromObject({ action: 'publish-all' }) }) ]
+        });
+
+        new CfnOutput(this, 'ContentUrl', { value: contentUrl });
+      }
+
+      //#endregion
 
       // When the authorizer rejects a request (e.g. an expired sign-in), add CORS headers so the
       // site can read the 401 and send you to sign in again, instead of seeing a CORS error
