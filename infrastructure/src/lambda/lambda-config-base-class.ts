@@ -7,7 +7,7 @@ export class BaseLambda extends NodejsFunction {
     constructor(scope: Stack, id: string, props: BaseLambdaProps) {
         super(scope, id, {
             ...props,
-            runtime: Runtime.NODEJS_22_X, // pinned: NODEJS_LATEST resolves to Node 18 in this CDK version
+            runtime: Runtime.NODEJS_24_X, // pinned, so a CDK update never changes it by surprise
             entry: props.entry,
             functionName: props.name,
             role: props.roles,
