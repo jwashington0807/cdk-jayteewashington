@@ -150,7 +150,6 @@ export class PipelineStack extends Stack {
 
     // DEV is private: password-protected (HTTP Basic Auth) and hidden from search engines
     const isPrivate = envName === 'dev';
-    const isProd = envName === 'prod';
     let privateBehavior = {};
 
     if (isPrivate) {
@@ -240,13 +239,15 @@ async function handler(event) {
         // Prod serves both www and the apex (the apex is redirected to www by the function above)
         domainNames: certName == domainName ? [ domainName ] : [ certName, domainName ],
         certificate: viewerCertificate,
-        // Prod: serve index.html for unknown paths so Angular routes (and its 404 page) work on refresh
-        errorResponses: isProd ? [403, 404].map(httpStatus => ({
+        // Serve index.html for unknown paths so Angular routes (and its 404 page) work when typed,
+        // bookmarked or refreshed, e.g. /resume or /admin. S3 answers 403 for a missing file.
+        // Dev's password check answers 401, which isn't listed, so it still applies.
+        errorResponses: [403, 404].map(httpStatus => ({
           httpStatus,
           responseHttpStatus: 200,
           responsePagePath: '/index.html',
           ttl: Duration.seconds(10)
-        })) : undefined
+        }))
       }
     );
 
