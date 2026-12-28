@@ -1,6 +1,6 @@
 import { SendEmailCommand, SESv2Client } from '@aws-sdk/client-sesv2';
 import { GetParameterCommand, SSMClient } from '@aws-sdk/client-ssm';
-import { EmailTemplate } from '../ses/email-template';
+import { EmailSubject, EmailTemplate, EmailText } from '../ses/email-template';
 import { UserEmail } from '../../models/ses';
 import { Handler, Context } from 'aws-lambda';
 
@@ -21,6 +21,10 @@ const EMAIL_MAX = 254;
 const COMMENTS_MAX = 5000;
 const MAX_LINKS = 3;
 const EMAIL_PATTERN = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
+
+// Only plain addresses go in Reply-To. SES refuses the whole email if it can't read one, and an
+// unusual address shouldn't cost you the message.
+const REPLY_TO_PATTERN = /^[A-Za-z0-9_%+-]+(\.[A-Za-z0-9_%+-]+)*@([A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?\.)+[A-Za-z]{2,}$/;
 
 // Cached across warm invocations so SSM is only called on cold start
 let cachedSecret: string | undefined;
@@ -146,26 +150,35 @@ export const handler: Handler = async (event, context: Context) => {
         }
 
         // Construct Email Specs
+        const message: UserEmail = {
+            name: body.name.trim(),
+            comments: body.comments.trim(),
+            email: body.email.trim()
+        };
+        const details = {
+            site: (process.env.ORIGIN ?? '').replace(/^https?:\/\//, ''),
+            receivedAt: new Date()
+        };
+
         const command = new SendEmailCommand({
             Destination: {
                 ToAddresses: [emailTo],
             },
             FromEmailAddress: 'JT <noreply@jayteewashington.com>',
             EmailTags: [{ Name: 'type', Value: 'sent-confirmation' }],
-            ReplyToAddresses: [ 'noreply@jayteewashington.com' ],
+            // Replying to the email answers the person who wrote to you
+            ReplyToAddresses: [ REPLY_TO_PATTERN.test(message.email) ? message.email : 'noreply@jayteewashington.com' ],
             Content: {
                 Simple: {
-                    Subject: { Data: 'You have a new contact submission'},
+                    Subject: { Charset: 'UTF-8', Data: EmailSubject(message) },
                     Body: {
                         Html: {
                             Charset: 'UTF-8',
-                            Data: EmailTemplate(
-                                {
-                                    name: body.name.trim(),
-                                    comments: body.comments.trim(),
-                                    email: body.email.trim()
-                                }
-                            )
+                            Data: EmailTemplate(message, details)
+                        },
+                        Text: {
+                            Charset: 'UTF-8',
+                            Data: EmailText(message, details)
                         }
                     }
                 }
