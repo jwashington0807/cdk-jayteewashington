@@ -279,13 +279,28 @@ export class InfrastructureStack extends cdk.Stack {
         // Serves the bucket, cached at the edge. Files say how long to keep them: the news file a
         // minute, pictures a year (each has a unique name). Any site or app can read them (CORS *),
         // since it's all public content anyway.
+        // CORS: any site may read, whatever request headers its browser adds. AWS's managed
+        // SimpleCORS policy leaves the header out when a request carries any header outside the
+        // CORS "simple" list, which Chrome's priority header (sent on every fetch) is.
+        const contentCors = new ResponseHeadersPolicy(this, 'ContentCorsPolicy', {
+          responseHeadersPolicyName: `${DEPLOY_ENVIRONMENT}-jayteewashington-content-cors`,
+          comment: 'Public content: any origin may read it',
+          corsBehavior: {
+            accessControlAllowOrigins: [ '*' ],
+            accessControlAllowHeaders: [ '*' ],
+            accessControlAllowMethods: [ 'GET', 'HEAD', 'OPTIONS' ],
+            accessControlAllowCredentials: false,
+            originOverride: true
+          }
+        });
+
         const contentDistribution = new Distribution(this, 'ContentDistribution', {
           comment: `${DEPLOY_ENVIRONMENT} content for jayteewashington.com apps`,
           defaultBehavior: {
             origin: S3BucketOrigin.withOriginAccessControl(contentBucket),
             viewerProtocolPolicy: ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
             cachePolicy: CachePolicy.CACHING_OPTIMIZED,
-            responseHeadersPolicy: ResponseHeadersPolicy.CORS_ALLOW_ALL_ORIGINS
+            responseHeadersPolicy: contentCors
           },
           domainNames: [ env.content ],
           certificate: contentCertificate
