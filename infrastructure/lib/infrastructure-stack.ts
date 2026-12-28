@@ -147,7 +147,15 @@ export class InfrastructureStack extends cdk.Stack {
     const testEmailIntegration = new LambdaIntegration(testfunction);
 
     const versionStage = api.root.addResource(apistage);
-    versionStage.addResource('email').addMethod('POST', contactEmailIntegration);
+    // The contact form sends JSON to a different address than the site's, so the browser asks first
+    // with an OPTIONS request (CORS preflight). Without an answer to it, the message is never sent.
+    versionStage.addResource('email', {
+      defaultCorsPreflightOptions: {
+        allowOrigins: [ env.origin ],
+        allowMethods: [ 'POST', 'OPTIONS' ],
+        allowHeaders: [ 'Content-Type' ]
+      }
+    }).addMethod('POST', contactEmailIntegration);
     versionStage.addResource('test').addMethod('GET', testEmailIntegration);
 
     //#endregion
