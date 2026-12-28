@@ -98,6 +98,7 @@
       "api": "devapi.jayteewashington.com",
       "email": "jaytee.washington@gmail.com",
       "adminSignIn": true,
+      "content": "devcontent.jayteewashington.com",
       "sslcertarn": "arn:aws:acm:us-east-1:700081520826:certificate/c28f0e2c-5562-4445-b8b4-d334bdf44f3a"
     },
     "prod": {
